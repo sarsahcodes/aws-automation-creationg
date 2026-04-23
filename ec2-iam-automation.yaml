@@ -1,0 +1,117 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "Lab Solution: Automated IAM resources with GitSync, Secrets Manager, and Group-based permissions"
+
+Parameters:
+  RepositoryBranch:
+    Type: String
+    Description: Branch name for GitSync
+    Default: main
+
+Resources:
+  # 1. SECRETS MANAGER (OTP Generation)
+  # Creates a random 16-character password automatically [citation:1][citation:9]
+  OneTimePasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: lab-initial-otp
+      Description: "Auto-generated OTP for IAM users"
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "temp_user"}'
+        GenerateStringKey: "password"
+        PasswordLength: 16
+        ExcludeCharacters: '"@/\\ '
+
+  # 2. IAM GROUPS & POLICIES (Permissions)
+
+  # S3 Group: Allows listing all buckets (Read-only)
+  S3ReadOnlyGroup:
+    Type: AWS::IAM::Group
+    Properties:
+      GroupName: S3-Viewers-Group
+      Policies:
+        - PolicyName: S3ListOnlyPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:ListAllMyBuckets"
+                Resource: "*"
+
+  # EC2 Group: Allows listing instances
+  EC2ReadOnlyGroup:
+    Type: AWS::IAM::Group
+    Properties:
+      GroupName: EC2-ReadOnly-Group
+      Policies:
+        - PolicyName: EC2DescribePolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "ec2:DescribeInstances"
+                Resource: "*"
+
+  # EC2 Create Group: Allows listing AND creating instances [citation:2]
+  EC2CreateGroup:
+    Type: AWS::IAM::Group
+    Properties:
+      GroupName: EC2-Create-Group
+      Policies:
+        - PolicyName: EC2CreatePolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - "ec2:DescribeInstances"
+                  - "ec2:RunInstances"
+                  - "ec2:CreateSecurityGroup"
+                  - "ec2:DescribeSubnets"
+                  - "ec2:DescribeImages"
+                Resource: "*"
+
+  # 3. IAM USERS & ASSIGNMENTS
+
+  # User 1: ec2-user1 -> Assigned to ReadOnly Group
+  EC2User1:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: ec2-user1
+      Groups:
+        - !Ref EC2ReadOnlyGroup
+      LoginProfile:
+        Password: !Sub '{{resolve:secretsmanager:${OneTimePasswordSecret}:SecretString:password}}'
+        PasswordResetRequired: true
+
+  # User 2: ec2-user2 -> Assigned to Create Group (Can create instances)
+  EC2User2:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: ec2-user2
+      Groups:
+        - !Ref EC2CreateGroup
+      LoginProfile:
+        Password: !Sub '{{resolve:secretsmanager:${OneTimePasswordSecret}:SecretString:password}}'
+        PasswordResetRequired: true
+
+  # User 3: s3-user -> Assigned to S3 Group
+  S3User:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: s3-user
+      Groups:
+        - !Ref S3ReadOnlyGroup
+      LoginProfile:
+        Password: !Sub '{{resolve:secretsmanager:${OneTimePasswordSecret}:SecretString:password}}'
+        PasswordResetRequired: true
+
+Outputs:
+  OTPSecretARN:
+    Description: ARN of the generated secret (do not share screenshot of value)
+    Value: !Ref OneTimePasswordSecret
+  UserLoginURL:
+    Description: Console Login URL
+    Value: !Sub "https://${AWS::AccountId}.signin.aws.amazon.com/console"
+  TempPasswordHint:
+    Description: The password is stored securely in Secrets Manager.
+    Value: "Retrieve password via AWS CLI or Console using the Secret ARN above."
